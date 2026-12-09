@@ -1,3 +1,6 @@
+# Authors: The africlimate AI team
+# SPDX-License-Identifier: MIT
+
 """
 OPTIONAL validation of the ERA5-native TC detector against IBTrACS. IBTrACS is used here ONLY to
 (a) report how many real storms the ERA5 detector recovers, and (b) quantify ERA5's intensity bias so
@@ -17,7 +20,7 @@ import sys
 import numpy as np
 import pandas as pd
 
-from TC_tracker import MS_TO_KT, category_from_wind_kt, haversine_km
+from airwie.tc_tracker import MS_TO_KT, category_from_wind_kt, haversine_km
 
 MATCH_KM = 300.0
 MIN_MATCH_FRAC = 0.5

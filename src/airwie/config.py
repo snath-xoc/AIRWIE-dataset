@@ -1,0 +1,109 @@
+# Authors: The africlimate AI team
+# SPDX-License-Identifier: MIT
+
+"""
+Centralised, version-controlled configuration.
+
+All scientific parameters live in configs/default.yaml, split into sections:
+  detection   -- ERA5 TC tracker (maps to airwie.tc_tracker.DEFAULT_CFG)
+  blocking    -- Z500 anomaly block detector (+ clim_years for the pipeline)
+  steering    -- steering-flow weighting / radius
+  compound    -- block/stall compound criterion
+  validation  -- ERA5-vs-IBTrACS matching
+  exclusion   -- AIRWIE exclusion-window buffers (preparatory; see airwie.exclusion)
+
+The in-code DEFAULT_CFG / DEFAULT_BLOCK_CFG dictionaries remain the functional fallback (so the
+package imports and runs even without the YAML), and tests/test_config.py asserts that the YAML
+defaults, once flattened, are byte-for-byte equal to them -- so the two can never silently diverge.
+
+`block_cfg_from` reconstitutes the single flat DEFAULT_BLOCK_CFG dict that blocking_tracker/steering/
+compound_events all share, by merging the blocking+steering+compound sections.
+"""
+
+import datetime as _dt
+import subprocess
+from pathlib import Path
+
+from airwie.blocking_tracker import DEFAULT_BLOCK_CFG
+from airwie.tc_tracker import DEFAULT_CFG
+
+DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[2] / "configs" / "default.yaml"
+
+
+def load_config(path=None):
+    """Load a YAML config into a nested dict. Falls back to the packaged default; then to in-code defaults."""
+    import yaml
+
+    p = Path(path) if path else DEFAULT_CONFIG_PATH
+    if p.exists():
+        with open(p) as fh:
+            conf = yaml.safe_load(fh) or {}
+        conf["_source"] = str(p)
+        return conf
+    # fall back to the in-code defaults, mirrored into the section layout
+    return dict(
+        detection=dict(DEFAULT_CFG),
+        blocking={k: DEFAULT_BLOCK_CFG[k] for k in
+                  ("sigma", "lat_min", "lat_max", "band_lat", "min_days", "min_area_km2", "smooth_days")},
+        steering={k: DEFAULT_BLOCK_CFG[k] for k in ("steer_radius_deg", "steer_w850", "steer_w200")},
+        compound={k: DEFAULT_BLOCK_CFG[k] for k in
+                  ("block_radius_km", "stall_steer_ms", "stall_min_hours", "min_compound_steps", "buffer_days")},
+        validation=dict(match_km=300.0, min_match_frac=0.5),
+        exclusion=dict(buffer_days=5, max_fraction_removed=0.05),
+        _source="<in-code defaults>",
+    )
+
+
+def tc_cfg_from(conf):
+    """Flatten the `detection` section into a DEFAULT_CFG-shaped dict (in-code defaults fill any gaps)."""
+    merged = dict(DEFAULT_CFG)
+    for k, v in (conf.get("detection") or {}).items():
+        if k in DEFAULT_CFG:
+            merged[k] = v
+    return merged
+
+
+def block_cfg_from(conf):
+    """Merge blocking+steering+compound sections into a DEFAULT_BLOCK_CFG-shaped dict."""
+    merged = dict(DEFAULT_BLOCK_CFG)
+    for section in ("blocking", "steering", "compound"):
+        for k, v in (conf.get(section) or {}).items():
+            if k in DEFAULT_BLOCK_CFG:
+                merged[k] = tuple(v) if k == "band_lat" else v
+    return merged
+
+
+def _git_commit():
+    try:
+        return subprocess.check_output(["git", "rev-parse", "HEAD"], stderr=subprocess.DEVNULL,
+                                       cwd=str(Path(__file__).resolve().parent)).decode().strip()
+    except Exception:
+        return "unknown"
+
+
+def record_provenance(conf, out_dir, extra=None):
+    """Write out_dir/run_config.yaml capturing the exact config + run provenance (Phase 9 data provenance)."""
+    import yaml
+
+    prov = dict(conf)
+    prov["_provenance"] = dict(
+        utc_time=_dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
+        git_commit=_git_commit(),
+        **_package_versions(),
+        **(extra or {}),
+    )
+    out = Path(out_dir) / "run_config.yaml"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "w") as fh:
+        yaml.safe_dump(prov, fh, sort_keys=False)
+    return str(out)
+
+
+def _package_versions():
+    vers = {}
+    for name in ("numpy", "pandas", "scipy", "xarray", "zarr"):
+        try:
+            vers[f"{name}_version"] = __import__(name).__version__
+        except Exception:
+            vers[f"{name}_version"] = "not-installed"
+    return vers

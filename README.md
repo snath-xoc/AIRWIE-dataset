@@ -1,31 +1,94 @@
-# ERA5-native Category-5 TCs compounding with atmospheric blocking
+# AIRWIE-dataset
 
-Candidate "physically iconic" axis for the AIRWIE curation (identified within the "ERA5 world").
+A reproducible framework for identifying and diagnosing physically iconic **tropical cyclone (TC) –
+atmospheric blocking** interactions, for the AIRWIE protocol (Nath & Palmer 2026, *Can AI models
+reliably forecast extreme weather events?*, Nature). The long-term aim is a curated catalogue of
+iconic events that can be excluded from the ERA5 training data of ECMWF's AIFS model so the retrained
+model can be evaluated on extremes absent from training. **Scope now: TC–blocking only; no AIFS
+retraining; no other event classes.**
 
-## Pipeline (`overall_pipeline.py`, resumable per year)
+Development/diagnostic storms: **Harvey (2017)**, **Sandy (2012)**, **Allison (2001)**, **Ike (2008)**.
 
-| Stage | What it does | Output |
+## Status
+
+| Checkpoint | State |
+|---|---|
+| 1 — repository repair (installs, imports, tests) | **done** |
+| 2 — baseline experiment on the four storms | **runnable** (needs ERA5 access to execute) |
+| 3+ — blocking index, steering anomalies, TC motion, rarity, catalogue | scaffolded as documented stubs |
+
+## Install & test
+
+```bash
+pip install -e ".[dev]"      # add ",validate" to read IBTrACS netCDF; ",viz" for Checkpoint-3 maps
+pytest -q                    # 31 synthetic/unit tests, no network needed
+```
+
+## Data requirements
+
+- **ERA5**: ARCO-ERA5 on GCS, `gs://gcp-public-data-arco-era5/ar/full_37-1h-0p25deg-chunk-1.zarr-v3`
+  (anonymous read via `gcsfs`). **Must run where GCS is reachable** (a GCP VM / Colab / Coiled near the
+  bucket). Variable names / store path are assumptions — run the `inspect` stage first and edit
+  `airwie.era5_io.VARS` / `ARCO_PATH` if the printout differs.
+- **IBTrACS**: `IBTrACS.since1980.v04r01.nc` for reference tracks and ERA5-vs-best-track validation.
+
+## Configuration
+
+All scientific parameters live in `configs/default.yaml` (sections: `detection`, `blocking`,
+`steering`, `compound`, `validation`, `exclusion`). These are the **original** defaults (Z500 anomaly
+1.5σ; min block area 1.5×10⁶ km²; min duration 5 days; max TC–block separation 2000 km; steering
+weights 0.8/0.2). `tests/test_config.py` asserts the YAML equals the in-code defaults so they cannot
+silently diverge. Every run writes `run_config.yaml` (config + git commit + package versions +
+timestamp) for provenance.
+
+## Commands
+
+```bash
+# Inspect the ERA5 store (ALWAYS run first on a new environment)
+python -m airwie.pipeline inspect
+
+# Full ERA5-native Cat-5 TC x blocking pipeline (resumable per year)
+python -m airwie.pipeline all --start-year 1980 --end-year 2025 --workers 8
+
+# Checkpoint-2 baseline on the four storms (needs ERA5 + IBTrACS)
+python scripts/run_baseline.py --ibtracs /path/IBTrACS.since1980.v04r01.nc --out results/baseline
+
+# Baseline dry run (no ERA5): writes the real storm-identifier table with detector columns pending
+python scripts/run_baseline.py --dry-run --out results/baseline
+```
+
+## Package layout (`src/airwie/`)
+
+| Module | Role | State |
 |---|---|---|
-| `inspect` | Prints ARCO-ERA5 dims/variables/levels; **run first**, fix `VARS`/`ARCO_PATH` if names differ | – |
-| `tracks` | 6-hourly TC candidate detection per year (`TC_tracker.detect_candidates`) | `era5_out/cands_YYYY.csv` |
-| `storms` | Global linking, lifetime filter, ERA5 categories, per-definition diagnostic | `era5_tc_tracks.csv`, `era5_tc_storm_summary.csv`, `category_diagnostic.txt` |
-| `blocks` | Daily 12 UTC Z500 → 2.5° → anomaly → 3-D connected blocking events | `blocking_events.csv`, `block_ids.npz` |
-| `compound` | Steering at every Cat-5 TC point, intersect with blocks | `cat5_block_compound_events.csv` |
+| `tc_tracker` | ERA5-native TC detection, tracking, Saffir–Simpson category | implemented |
+| `blocking_tracker` | Z500 persistent-anomaly block objects | implemented |
+| `steering` | Hassanzadeh-weighted environmental steering | implemented |
+| `compound_events` | baseline block + weak-steering-stall compound criterion | implemented |
+| `era5_io` | ARCO-ERA5 reading layer | implemented |
+| `pipeline` | stage orchestration + CLI | implemented |
+| `validation` | ERA5 vs IBTrACS recall / intensity bias | implemented |
+| `config` | YAML loader, provenance | implemented |
+| `reference_tracks` | four-storm documented identifiers + IBTrACS loader | implemented |
+| `catalogue` | event-catalogue schema | implemented (schema) |
+| `exclusion` | ±5-day exclusion-window buffers (NOT AIFS example counting) | implemented (preparatory) |
+| `blocking_index` | independent Tibaldi–Molteni gradient-reversal index | **stub — CP3** |
+| `tc_motion` | TC translation speed + track deflection | **stub — CP3** |
+| `event_features` | joint physical feature vector | **stub — CP5** |
+| `rarity`, `analogues` | multivariate rarity + analogue search | **stub — CP5** |
 
-## ERA5-native TC identification and category
-Detection per step: local MSLP minimum with a 2 hPa / 5.5° closed contour, cyclonic ζ850 ≥ 1.5e-4 s⁻¹, 10 m wind ≥ 10 m/s, and a warm core (Z300−Z500 centre exceeds 6.5° ring mean by ≥ 58.8 m² s⁻²). Tracks need ≥ 48 h life and ≥ 24 h at ≥ 15 m/s.
+## Scientific principles (preserved; see `docs/methodology.md`)
 
-ERA5 under-represents TC peak intensity, so three ERA5-native category definitions are computed side by side: **wind** (Saffir-Simpson bins on ERA5 10 m wind), **pressure** (historical SS pressure bins on ERA5 MSLP: Cat5 < 920 hPa), and **either** (the higher of the two — default) / **both** (the lower). `category_diagnostic.txt` prints the storm counts under each, so the choice is visible. `wind_scale` (default 1.0) is an explicit, user-applied ERA5→best-track correction; `validate_era5_vs_ibtracs.py` reports the bias and a candidate value. IBTrACS never assigns a category.
+1. Do **not** tune the detector to guarantee Harvey/Sandy are selected.
+2. Proximity ≠ causation. 3. Steering speed ≠ TC translation speed. 4. A positive Z500 anomaly ≠
+atmospheric blocking. 5. Rarity ≠ out-of-distribution. 6. OOD ≠ poor forecast. 7. Don't change
+thresholds without documenting rationale + sensitivity.
 
-## Blocking (requested: Z500 anomaly **combined with** steering stall)
-* **Z500 block:** daily 12 UTC Z500, anomaly vs. 31-day-smoothed day-of-year climatology (1991–2020), then the 20–80° band-mean anomaly removed per hemisphere per day (removes the warming-driven Z500 rise — the attached Hassanzadeh et al. 2020 paper does the same), standardised by day-of-year σ; flagged where ≥ 1.5σ and 25° ≤ |lat| ≤ 80°; cells connected in (time, lat, lon) with the longitude seam merged; event = area ≥ 1.5×10⁶ km² for ≥ 5 consecutive days.
-* **Steering stall:** 0.8·V850 + 0.2·V200 (Hassanzadeh et al. 2020, Eq. 1–2), 5°-radius disc mean at the TC centre; stall = ≤ 2 m/s for ≥ 48 h.
-* **Compound:** a step counts when the stall is active **and** an active block lies within **2000 km** of the TC centre that day; flagged with ≥ 4 such steps (24 h). Block-only, stall-only and a ±5-day-buffer overlap (matching the AIRWIE removal buffer) are all reported so any criterion can be relaxed without re-reading ERA5.
+## What has and has not been verified
 
+The detection, blocking, steering, compound, I/O-reader and baseline logic are **unit-tested on
+synthetic ERA5-like data** (`pytest`, all passing). **Nothing has been run against real ERA5** — the
+development environment blocks GCS — so ERA5 variable names, thresholds on real 0.25° data, and
+runtime/cost are unconfirmed. Treat the first real run as a calibration run.
 
-## Known limitations
-* Literal ERA5 wind rarely reaches 137 kt; "either" is a deliberate permissive default — inspect the per-mode table.
-* ERA5 10 m wind is not a 1-minute sustained wind; the pressure route is the more trustworthy intensity proxy at 0.25°.
-* Cat-5 gate excludes stall-prone Cat-4 events such as Harvey (2017); `--min-category 4` relaxes it.
-* Cost: full 6-hourly global 1940–2025 is ~terabyte-scale reads. Run in a cloud region next to the bucket, subset years, or use `--step-hours 12`.
-* Daily 12 UTC Z500 at 2.5° resolves large-scale blocks only; leap-year day-of-year misalignment (≤ 1 day) ignored.
+Large datasets and generated figures are git-ignored; reproduce them with the scripts above.

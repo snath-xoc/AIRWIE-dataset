@@ -1,0 +1,67 @@
+# AIRWIE-dataset default configuration.
+# These values are the ORIGINAL scientific defaults preserved from the baseline implementation.
+# tests/test_config.py asserts that (detection) == airwie.tc_tracker.DEFAULT_CFG and that
+# (blocking+steering+compound) == airwie.blocking_tracker.DEFAULT_BLOCK_CFG, so edits here are the
+# single source of truth and cannot silently diverge from the code.
+#
+# Do NOT change scientific thresholds without documenting the rationale and a sensitivity check
+# (AIRWIE scientific principle 7).
+
+# --- ERA5-native TC detection & tracking (airwie.tc_tracker) ---
+detection:
+  step_hours: 6                 # synoptic step used for tracking/ACE
+  lat_band: 45.0                # candidate centres must lie within +/- this latitude
+  mslp_max_hpa: 1008.0          # a centre must be below this MSLP
+  min_filter_deg: 3.0           # local-minimum filter window
+  closed_contour_hpa: 2.0       # ring must exceed centre by this much
+  closed_contour_radius_deg: 5.5
+  closed_contour_frac: 0.75     # fraction of the ring that must satisfy the closed-contour test
+  vort_min: 0.00015             # s^-1, cyclonic-signed 850 hPa relative vorticity (= 1.5e-4)
+  vort_radius_deg: 1.5
+  wind_radius_deg: 2.5
+  cand_wind_min_ms: 10.0
+  warm_core: true               # require a (Z300-Z500) warm core -> rejects cold-core lows
+  warm_core_dphi: 58.8          # m^2 s^-2 (= 6 m geopotential height)
+  warm_core_radius_deg: 6.5
+  link_km: 450.0                # per-step max track displacement (scaled by gap length)
+  max_gap_steps: 1              # tolerate this many missed steps when linking
+  min_track_hours: 48           # lifetime filter
+  min_ts_hours: 24              # must spend this long at >= ts_wind_ms
+  ts_wind_ms: 15.0              # lower than 17.5 m/s because ERA5 under-represents peak intensity
+  category_mode: either         # wind | pressure | either (max) | both (min)
+  wind_scale: 1.0               # explicit ERA5->best-track wind correction (1.0 = literal); see validation
+
+# --- Z500 persistent-anomaly blocking (airwie.blocking_tracker) ---
+blocking:
+  sigma: 1.5                    # standardised-anomaly threshold (standard deviations)
+  lat_min: 25.0                 # |lat| band the detector searches
+  lat_max: 80.0
+  band_lat: [20.0, 80.0]        # band used for the per-hemisphere mean-anomaly removal
+  min_days: 5                   # minimum blocking duration
+  min_area_km2: 1500000.0       # minimum blocking area (1.5 million km^2)
+  smooth_days: 31               # day-of-year climatology smoothing window
+  clim_years: [1991, 2020]      # climatology period (pipeline only; not part of the detector cfg)
+
+# --- Steering-flow diagnostics (airwie.steering) ---
+steering:
+  steer_radius_deg: 5.0         # disc radius for the environmental steering average
+  steer_w850: 0.8               # Hassanzadeh et al. 2020 weighting
+  steer_w200: 0.2
+
+# --- Compound block + stall criterion (airwie.compound_events) ---
+compound:
+  block_radius_km: 2000.0       # max TC-block separation (search criterion, NOT causal proof)
+  stall_steer_ms: 2.0           # weak-steering stall threshold
+  stall_min_hours: 48           # stall persistence requirement
+  min_compound_steps: 4         # synoptic steps of simultaneous stall + nearby block (4 x 6 h = 24 h)
+  buffer_days: 5                # +/- buffer for the buffered-overlap diagnostic
+
+# --- ERA5 vs IBTrACS validation (airwie.validation) ---
+validation:
+  match_km: 300.0               # track-match radius
+  min_match_frac: 0.5           # fraction of ERA5 track points that must match an IBTrACS storm
+
+# --- AIRWIE exclusion windows (airwie.exclusion; PREPARATORY, not AIFS-ready) ---
+exclusion:
+  buffer_days: 5                # +/-5-day buffer around each selected event interval
+  max_fraction_removed: 0.05    # the eventual <=5% of AIFS training examples constraint

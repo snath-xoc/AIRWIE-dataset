@@ -1,9 +1,10 @@
-"""
-ERA5 atmospheric-blocking detection (Z500 persistent-anomaly criterion) and TC steering-stall
-detection (steering-flow criterion), plus the logic that combines them into a "block-compounded
-TC" flag. Requested definition: combine (1) Z500 blocking with (3) steering-flow stall.
+# Authors: The africlimate AI team
+# SPDX-License-Identifier: MIT
 
-(1) Z500 BLOCKING  -- daily (12 UTC) Z500 on a coarse ~2.5-degree grid
+"""
+ERA5 atmospheric-blocking detection -- the persistent positive-Z500-anomaly criterion.
+
+Z500 BLOCKING  -- daily (12 UTC) Z500 on a coarse ~2.5-degree grid
     * anomaly vs. a smoothed day-of-year climatology (31-day circular window), then the 20-80 deg
       band-mean anomaly is removed separately in each hemisphere on each day. This strips the
       secular warming-driven rise in Z500 (the attached Hassanzadeh et al. 2020 paper does the same:
@@ -17,24 +18,23 @@ TC" flag. Requested definition: combine (1) Z500 blocking with (3) steering-flow
     * an event must have area >= min_area_km2 (default 1.5e6) for >= min_days (default 5)
       consecutive days; only those days/cells count as "active block".
 
-(3) STEERING STALL -- at the TC location (TC-specific, uses 6-hourly track points)
-    * steering wind = 0.8*(850 hPa wind) + 0.2*(200 hPa wind), the weighting used by Hassanzadeh
-      et al. (2020, Eq. 1-2, after Lee et al. 2018), averaged over a 5-degree-radius disc around the
-      centre (a symmetric vortex averages to ~zero over the disc, leaving the environmental flow)
-    * a stall = steering speed <= stall_steer_ms (2 m/s) for >= stall_min_hours (48 h)
+SCIENTIFIC CAVEAT (preserved from the original and reinforced by the AIRWIE plan, Phase 3): a
+persistent positive Z500 anomaly is a useful proxy for a large-scale ridge but does NOT by itself
+establish atmospheric *blocking*. An independent gradient-reversal (Tibaldi-Molteni-type) diagnostic
+is to be added in airwie.blocking_index (Checkpoint 3) and used for validation/comparison rather than
+replacing this object-based method. Do not treat "Z500 anomaly object" and "block" as interchangeable.
 
-COMPOUND (the combination): a TC step is "compounded" when the stall is active AND an active
-Z500 block lies within block_radius_km (2000 km) of the TC centre on that day. A TC is flagged when
-it has >= min_compound_steps such steps. The individual ingredients (block-only overlap steps,
-stall-only hours, buffered +/-5-day overlap) are all reported so any one criterion can be relaxed
-without rerunning the ERA5 extraction.
+The steering-flow stall diagnostic and the block/stall compound logic that used to live beside this
+code now live in airwie.steering and airwie.compound_events respectively; DEFAULT_BLOCK_CFG below is
+still the single shared config dict for all three concerns (its keys are split across the blocking/
+steering/compound sections of configs/default.yaml -- see airwie.config.block_cfg_from).
 """
 
 import numpy as np
 import pandas as pd
 from scipy import ndimage
 
-from TC_tracker import R_EARTH_KM, Grid, box_values, haversine_km
+from airwie.tc_tracker import R_EARTH_KM, haversine_km
 
 DEFAULT_BLOCK_CFG = dict(
     sigma=1.5,
@@ -151,6 +151,10 @@ def detect_blocks(zscore, times, lat, lon, cfg=DEFAULT_BLOCK_CFG):
     """
     zscore: (t, lat, lon) standardised Z500 anomaly. Returns (events_df, block_ids)
     block_ids: int32 (t, lat, lon); >0 only on cells/days of qualifying (persistent, large) events.
+
+    NOTE (Phase 3.1 audit item): connectivity uses a 6-neighbour (face-only) 3-D structuring element.
+    A physically continuous block whose daily footprint only touches diagonally between consecutive
+    days can in principle be split by this; `scripts/`/tests explore 18-/26-neighbour alternatives.
     """
     lat, lon = np.asarray(lat, float), np.asarray(lon, float)
     lat_ok = (np.abs(lat) >= cfg["lat_min"]) & (np.abs(lat) <= cfg["lat_max"])
@@ -190,6 +194,8 @@ def detect_blocks(zscore, times, lat, lon, cfg=DEFAULT_BLOCK_CFG):
         events.append(dict(
             block_id=ev_id, start=times[int(run["t"].iloc[0])], end=times[int(run["t"].iloc[-1])],
             duration_days=int(n), peak_area_km2=float(run["area_km2"].max()),
+            max_zscore=float(zscore[run["t"].to_numpy()][labels[run["t"].to_numpy()] == lab].max())
+            if (labels[run["t"].to_numpy()] == lab).any() else np.nan,
             centroid_lat=float(wlat.mean()),
             centroid_lon=float(np.degrees(np.arctan2(np.sin(lon_r).mean(), np.cos(lon_r).mean()))),
         ))
@@ -209,75 +215,3 @@ def block_proximity(block_ids_t, lat, lon, tc_lat, tc_lon):
     d = haversine_km(tc_lat, tc_lon, np.asarray(lat)[ys], np.asarray(lon)[xs])
     k = int(np.argmin(d))
     return float(d[k]), int(block_ids_t[ys[k], xs[k]])
-
-
-# ----------------------------------------------------------------------------- steering stall
-def steering_from_fields(u850, v850, u200, v200, grid, lat0, lon0, cfg=DEFAULT_BLOCK_CFG):
-    """Disc-mean steering wind (u, v) at (lat0, lon0). Inputs are 2-D (lat, lon) arrays on `grid`."""
-    r = cfg["steer_radius_deg"]
-    u = cfg["steer_w850"] * box_values(u850, grid, lat0, lon0, r) + cfg["steer_w200"] * box_values(u200, grid, lat0, lon0, r)
-    v = cfg["steer_w850"] * box_values(v850, grid, lat0, lon0, r) + cfg["steer_w200"] * box_values(v200, grid, lat0, lon0, r)
-    return float(u.mean()), float(v.mean())
-
-
-def _runs_at_least(flag, min_len):
-    """Boolean mask of positions belonging to runs of True of length >= min_len."""
-    out = np.zeros(len(flag), bool)
-    i = 0
-    while i < len(flag):
-        if flag[i]:
-            j = i
-            while j < len(flag) and flag[j]:
-                j += 1
-            if j - i >= min_len:
-                out[i:j] = True
-            i = j
-        else:
-            i += 1
-    return out
-
-
-def assess_compound(points, block_ids, day_times, lat, lon, step_hours, cfg=DEFAULT_BLOCK_CFG):
-    """
-    points: one TC's track points (time, lat, lon, steer_speed_ms), time-sorted.
-    block_ids / day_times / lat / lon: output of detect_blocks and its grid (daily).
-    Returns a dict of flags/metrics for the storm.
-    """
-    day_times = pd.DatetimeIndex(day_times)
-    pts = points.sort_values("time").reset_index(drop=True)
-    day_idx = day_times.get_indexer(pts["time"], method="nearest")
-    dist, bid = np.full(len(pts), np.inf), np.zeros(len(pts), int)
-    for i, (di, la, lo) in enumerate(zip(day_idx, pts["lat"], pts["lon"])):
-        dist[i], bid[i] = block_proximity(block_ids[di], lat, lon, la, lo)
-    near = dist <= cfg["block_radius_km"]
-    stall_raw = (pts["steer_speed_ms"].to_numpy() <= cfg["stall_steer_ms"])
-    stall = _runs_at_least(stall_raw, int(np.ceil(cfg["stall_min_hours"] / step_hours)))
-    compound = near & stall
-
-    # buffered (+/- buffer_days) daily overlap: TC position held at nearest-in-time track point
-    d0 = pts["time"].iloc[0].normalize() - pd.Timedelta(days=cfg["buffer_days"])
-    d1 = pts["time"].iloc[-1].normalize() + pd.Timedelta(days=cfg["buffer_days"])
-    buffered = 0
-    t_ns = pts["time"].astype("int64").to_numpy()
-    for d in pd.date_range(d0, d1, freq="D"):
-        di = day_times.get_indexer([d], method="nearest")[0]
-        if abs(day_times[di] - d) > pd.Timedelta(days=1):
-            continue
-        k = int(np.argmin(np.abs(t_ns - (d + pd.Timedelta(hours=12)).value)))
-        if block_proximity(block_ids[di], lat, lon, pts["lat"][k], pts["lon"][k])[0] <= cfg["block_radius_km"]:
-            buffered += 1
-    nb = bid[near]
-    return dict(
-        n_points=len(pts),
-        block_overlap_steps=int(near.sum()),
-        min_block_dist_km=float(dist.min()) if np.isfinite(dist.min()) else np.nan,
-        nearest_block_id=int(bid[np.argmin(dist)]) if np.isfinite(dist.min()) else 0,
-        stall_steps=int(stall.sum()),
-        stall_hours=int(stall.sum()) * step_hours,
-        compound_steps=int(compound.sum()),
-        compound_block_ids=",".join(str(x) for x in sorted(set(bid[compound]))) if compound.any() else "",
-        buffered_block_days=int(buffered),
-        block_only=bool(near.sum() >= cfg["min_compound_steps"]),
-        stall_only=bool(stall.sum() >= cfg["min_compound_steps"]),
-        compound=bool(compound.sum() >= cfg["min_compound_steps"]),
-    )

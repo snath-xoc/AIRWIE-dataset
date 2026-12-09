@@ -1,7 +1,11 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "AIRWIE-dataset"
-version = "0.1.0"
-description = "AI Retraining Without Iconic Event (AIRWIE) dataset curation"
+version = "0.2.0"
+description = "AI Retraining Without Iconic Event (AIRWIE) dataset curation -- TC x blocking interactions"
 requires-python = ">=3.11"
 dependencies = [
     "numpy",
@@ -11,10 +15,17 @@ dependencies = [
     "zarr>=3",        # ARCO-ERA5 "...zarr-v3" store
     "gcsfs",          # anonymous read of gs://gcp-public-data-arco-era5
     "fsspec",
+    "pyyaml",         # configs/default.yaml loader (airwie.config)
+    "tabulate",       # markdown comparison table in the baseline report
 ]
 
 [project.optional-dependencies]
-validate = ["netCDF4"]   # only for validate_era5_vs_ibtracs.py, to read the IBTrACS .nc
+dev = ["pytest"]
+validate = ["netCDF4"]                               # era5_vs_ibtracs / reference_tracks: read IBTrACS .nc
+viz = ["matplotlib>=3.5", "cartopy>=0.21", "pillow>=9.0"]   # Checkpoint-3 diagnostic maps
+
+[tool.setuptools.packages.find]
+where = ["src"]
 
 [tool.ruff]
 line-length = 88
@@ -66,6 +77,9 @@ notice-rgx = "\\#\\ Authors:\\ The\\ africlimate\\ AI\\ team\\\r?\\\n\\#\\ SPDX\
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "all"
 
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
 
 [[tool.mypy.overrides]]
 module = "requests.*"

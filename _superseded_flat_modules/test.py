@@ -12,12 +12,11 @@ tracks -> storms -> compound run through the real stage functions.
 import os
 import tempfile
 
+import era5_vs_IBTRACS as val
 import numpy as np
+import overall_pipeline as pipe
 import pandas as pd
 import xarray as xr
-
-import era5_vs_IBTRACS as val
-import overall_pipeline as pipe
 from blocking_tracker import (DEFAULT_BLOCK_CFG, assess_compound,
                               build_climatology, detect_blocks,
                               standardised_anomaly)
@@ -111,8 +110,8 @@ def build_ds():
 
 # ------------------------------------------------------------------ 3. tracker on synthetic fields
 def test_tracker(ds, truth):
-    from era5_tc_tracker import (category_diagnostic, detect_candidates,
-                                 link_tracks, summarize_tracks)
+    from TC_tracker import (category_diagnostic, detect_candidates,
+                            link_tracks, summarize_tracks)
     cfg = dict(DEFAULT_CFG)
     frames = []
     for t in TIMES:
