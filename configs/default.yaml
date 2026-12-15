@@ -65,3 +65,15 @@ validation:
 exclusion:
   buffer_days: 5                # +/-5-day buffer around each selected event interval
   max_fraction_removed: 0.05    # the eventual <=5% of AIFS training examples constraint
+
+# --- Checkpoint-3 interaction classification (airwie.interaction). PROVISIONAL thresholds; the
+#     continuous diagnostics are reported alongside, so these can be revised from the data. ---
+interaction:
+  block_radius_km: 2000.0          # proximity SCREENING only (not coupling)
+  stall_speed_kmh: 8.0             # translation speed defining a stall
+  stall_min_hours: 48.0            # sustained-stall duration
+  deflection_deg: 60.0             # heading change defining a deflection
+  deflection_window_hours: 24.0    # window over which the heading change is measured
+  anomaly_min_ms: 3.0              # a "present" steering anomaly
+  opposing_s_parallel_ms: -3.0     # steering anomaly opposing expected motion (negative S-parallel)
+  consistency_cos: 0.5             # anomaly aligned with the block's anticyclonic flow

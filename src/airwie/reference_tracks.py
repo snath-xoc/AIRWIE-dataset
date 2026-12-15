@@ -31,7 +31,7 @@ REFERENCE_STORMS = {
                 "blocking-associated DEFLECTION case (N Atlantic/Greenland block). Retain post-tropical track.",
         expected="blocking_associated_deflection"),
     "allison": dict(
-        name="ALLISON", season=2001, sid="2001157N27269", atcf="AL012001", basin="NA",
+        name="ALLISON", season=2001, sid="2001157N28265", atcf="AL012001", basin="NA",
         summary="Tropical Storm (peak ~50 kt), June 2001; catastrophic Houston flooding; slow-moving. "
                 "Never a hurricane -- a contrasting slow-mover to test the stall mechanism.",
         expected="blocking_associated_stall"),

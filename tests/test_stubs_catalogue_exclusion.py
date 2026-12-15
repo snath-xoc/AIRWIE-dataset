@@ -6,7 +6,7 @@
 import pandas as pd
 import pytest
 
-from airwie import analogues, blocking_index, event_features, rarity, tc_motion
+from airwie import analogues, blocking_index, event_features, rarity
 from airwie.catalogue import (EventRecord, load_catalogue, save_catalogue,
                               to_dataframe)
 from airwie.exclusion import (build_windows, excluded_day_span,
@@ -15,8 +15,6 @@ from airwie.exclusion import (build_windows, excluded_day_span,
 
 @pytest.mark.parametrize("fn", [
     blocking_index.tibaldi_molteni_index,
-    tc_motion.translation_velocity,
-    tc_motion.track_deflection,
     event_features.build_feature_vector,
     rarity.mahalanobis_rarity,
     rarity.nearest_neighbour_distance,

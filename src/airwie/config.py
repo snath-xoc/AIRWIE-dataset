@@ -50,8 +50,24 @@ def load_config(path=None):
                   ("block_radius_km", "stall_steer_ms", "stall_min_hours", "min_compound_steps", "buffer_days")},
         validation=dict(match_km=300.0, min_match_frac=0.5),
         exclusion=dict(buffer_days=5, max_fraction_removed=0.05),
+        interaction=_interaction_defaults(),
         _source="<in-code defaults>",
     )
+
+
+def _interaction_defaults():
+    from airwie.interaction import DEFAULTS
+    return dict(DEFAULTS)
+
+
+def interaction_cfg_from(conf):
+    """Interaction thresholds (airwie.interaction.DEFAULTS merged with the config's `interaction`)."""
+    from airwie.interaction import DEFAULTS
+    merged = dict(DEFAULTS)
+    for k, v in (conf.get("interaction") or {}).items():
+        if k in DEFAULTS:
+            merged[k] = v
+    return merged
 
 
 def tc_cfg_from(conf):

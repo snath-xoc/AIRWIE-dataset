@@ -96,7 +96,11 @@ def _match_track(ref, pts, storms, cfg, match_km, min_frac):
     ref6 = ref[pd.DatetimeIndex(ref["time"]).hour % cfg["step_hours"] == 0]
     if len(ref6) == 0:
         ref6 = ref
+    # round both sides to the hour so clean IBTrACS times and (possibly jittered) ERA5-derived
+    # candidate times merge reliably
+    ref6 = ref6.assign(time=pd.DatetimeIndex(ref6["time"]).round("h"))
     for tid, g in pts.groupby("track_id"):
+        g = g.assign(time=pd.DatetimeIndex(g["time"]).round("h"))
         m = ref6.merge(g[["time", "lat", "lon"]], on="time", suffixes=("", "_d"))
         if len(m) == 0:
             continue

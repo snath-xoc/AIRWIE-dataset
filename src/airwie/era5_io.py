@@ -27,8 +27,13 @@ PAD_DEG = 8.0               # extra latitude read beyond lat_band so ring tests 
 
 
 def open_era5(path=ARCO_PATH):
+    import pandas as pd
     import xarray as xr
-    return xr.open_zarr(path, chunks=None, storage_options={"token": "anon"})
+    ds = xr.open_zarr(path, chunks=None, storage_options={"token": "anon"})
+    # ARCO-ERA5 time stamps carry sub-second jitter (e.g. 2017-08-16T06:00:00.000039936). Round to
+    # the hour so exact .sel(time=...) and merges against clean IBTrACS/synoptic times work, and so
+    # ERA5-derived candidate times match IBTrACS best-track times in the baseline matcher.
+    return ds.assign_coords(time=pd.DatetimeIndex(ds["time"].values).round("h"))
 
 
 def inspect(ds, vars_=VARS):
@@ -53,7 +58,7 @@ def read_step_fields(ds, time, cfg=DEFAULT_CFG):
     """All fields the tracker needs at one time, latitude-restricted. Returns (fields, Grid)."""
     rows = _lat_rows(ds, cfg["lat_band"] + PAD_DEG)
     sub = ds.isel(latitude=rows)
-    t = sub.sel(time=time)
+    t = sub.sel(time=time, method="nearest")
 
     def sfc(name):
         return np.asarray(t[VARS[name]].values, np.float32)
@@ -98,11 +103,35 @@ def read_steering_inputs(ds, time, lat0, lon0, radius_deg=7.0):
     iy0, ix0 = int(g.iy(lat0)), int(g.ix(lon0))
     ys = np.arange(max(iy0 - ry, 0), min(iy0 + ry, g.nlat - 1) + 1)
     xs_cont = np.arange(ix0 - rx, ix0 + rx + 1)                 # continuous (unwrapped) index
-    t = ds.sel(time=time)
+    t = ds.sel(time=time, method="nearest")
     out = {}
     for name, var, level in [("u850", "u", 850), ("v850", "v", 850), ("u200", "u", 200), ("v200", "v", 200)]:
         arr = t[VARS[var]].isel(level=_level_idx(ds, level), latitude=ys, longitude=xs_cont % g.nlon).values
         out[name] = np.asarray(arr, np.float32)
+    wlon = lo[0] + g.dlon * xs_cont
+    lon0_branch = lo[0] + ((lon0 - lo[0]) % 360.0)
+    lon0_branch += 360.0 * np.round((wlon.mean() - lon0_branch) / 360.0)
+    return out, WindowGrid(la[ys], wlon), float(lon0_branch)
+
+
+def read_steering_window_times(ds, lat0, lon0, times, radius_deg=7.0):
+    """
+    Like read_steering_inputs but for MANY times at once (one batched read), for building a
+    climatology of the steering flow at a fixed location. Returns (dict of (ntime, ny, nx) arrays for
+    u850/v850/u200/v200, WindowGrid, lon0 on the window's branch). `times` may be any array of
+    timestamps; nearest-in-time ERA5 steps are used.
+    """
+    la, lo = ds["latitude"].values, ds["longitude"].values
+    g = Grid(la, lo)
+    ry = int(np.ceil(radius_deg / abs(g.dlat)))
+    rx = int(np.ceil(radius_deg / (g.dlon * max(np.cos(np.radians(lat0)), 0.2))))
+    iy0, ix0 = int(g.iy(lat0)), int(g.ix(lon0))
+    ys = np.arange(max(iy0 - ry, 0), min(iy0 + ry, g.nlat - 1) + 1)
+    xs_cont = np.arange(ix0 - rx, ix0 + rx + 1)
+    sub = ds.isel(latitude=ys, longitude=xs_cont % g.nlon).sel(time=list(times), method="nearest")
+    out = {}
+    for name, var, level in [("u850", "u", 850), ("v850", "v", 850), ("u200", "u", 200), ("v200", "v", 200)]:
+        out[name] = np.asarray(sub[VARS[var]].isel(level=_level_idx(ds, level)).values, np.float32)
     wlon = lo[0] + g.dlon * xs_cont
     lon0_branch = lo[0] + ((lon0 - lo[0]) % 360.0)
     lon0_branch += 360.0 * np.round((wlon.mean() - lon0_branch) / 360.0)
