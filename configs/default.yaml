@@ -72,8 +72,11 @@ interaction:
   block_radius_km: 2000.0          # proximity SCREENING only (not coupling)
   stall_speed_kmh: 8.0             # translation speed defining a stall
   stall_min_hours: 48.0            # sustained-stall duration
-  deflection_deg: 60.0             # heading change defining a deflection
-  deflection_window_hours: 24.0    # window over which the heading change is measured
+  deflection_deg: 60.0             # sustained heading change defining a deflection
+  deflection_window_hours: 24.0    # half-window: heading is compared over +/- this before/after each point
+  deflection_min_speed_kmh: 8.0    # near-stationary cutoff: below this translation speed the heading is
+                                   # unreliable (ill-defined) and is masked out of the deflection calc
   anomaly_min_ms: 3.0              # a "present" steering anomaly
   opposing_s_parallel_ms: -3.0     # steering anomaly opposing expected motion (negative S-parallel)
   consistency_cos: 0.5             # anomaly aligned with the block's anticyclonic flow
+  min_interaction_hours: 24.0      # block + steering anomaly + unusual motion must co-occur this long

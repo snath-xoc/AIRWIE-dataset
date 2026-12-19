@@ -145,3 +145,72 @@ def track_deflection(track, window_hours=24, smooth_points=3):
     g["bearing_change_deg"] = change
     g["abs_bearing_change"] = np.abs(change)
     return g
+
+
+def _heading_resultant(weight, h_east, h_north, min_coherence):
+    """Displacement-weighted mean heading (deg) of a set of segments, with a coherence check.
+    Returns (mean_bearing_deg, coherence). coherence = |resultant| / sum(weight) in [0, 1]; a low value
+    means the segment headings disagree (e.g. a near-stationary wobble) and the mean is not meaningful."""
+    wsum = float(weight.sum())
+    if wsum <= 0:
+        return np.nan, 0.0
+    re = float((weight * h_east).sum())
+    rn = float((weight * h_north).sum())
+    coh = np.hypot(re, rn) / wsum
+    if coh < min_coherence:
+        return np.nan, coh
+    return float(np.degrees(np.arctan2(re, rn)) % 360.0), coh
+
+
+def sustained_track_deflection(track, window_hours=24.0, min_speed_kmh=8.0, smooth_points=3,
+                               min_coherence=0.5):
+    """
+    SUSTAINED track deflection (revised AIRWIE deflection criterion).
+
+    The old per-point `track_deflection` took the instantaneous heading change over a fixed window and
+    was dominated by spurious bearing swings during near-stationary motion (a storm that barely moves
+    has an ill-defined heading, so almost any pair of points implies a large "turn"). This instead:
+
+      * builds a displacement-weighted mean heading over the `window_hours` BEFORE each point and over
+        the `window_hours` AFTER it, using only segments whose translation speed is >= `min_speed_kmh`
+        (slower segments are near-stationary, their heading is noise, and they are masked out);
+      * requires each half-window to be internally COHERENT (resultant / total displacement >=
+        `min_coherence`) before its mean heading is used, so a window that is mostly wobble yields NaN
+        rather than a sharp spurious heading;
+      * defines the deflection at the point as the angle between those two sustained headings.
+
+    A large value therefore means the storm was genuinely moving and changed its course over ~a day,
+    not that it sat still and jittered. Returns the translation_velocity frame plus:
+      sustained_deflection_deg -- |mean outgoing heading - mean incoming heading| in [0, 180], or NaN.
+    """
+    g = translation_velocity(track, smooth_points)
+    t = pd.DatetimeIndex(g["time"])
+    hr = np.timedelta64(1, "h")
+    th = (t.values - t.values[0]) / hr                      # float hours from the first point
+    lat, lon = g["lat"].to_numpy(), g["lon"].to_numpy()
+    n = len(g)
+    out = np.full(n, np.nan)
+    if n < 3:
+        g["sustained_deflection_deg"] = out
+        return g
+
+    seg_km = haversine_km(lat[:-1], lon[:-1], lat[1:], lon[1:])
+    seg_h = np.diff(t.values) / hr
+    seg_h = np.where(seg_h <= 0, np.nan, seg_h)
+    seg_speed = seg_km / seg_h
+    seg_bearing = g["trans_bearing"].to_numpy()[:-1]        # forward-segment heading
+    he, hn = np.sin(np.radians(seg_bearing)), np.cos(np.radians(seg_bearing))
+    w = np.where((seg_speed >= min_speed_kmh) & np.isfinite(seg_speed) & np.isfinite(seg_bearing),
+                 seg_km, 0.0)
+    seg_start, seg_end = th[:-1], th[1:]
+    eps = 1e-9
+    for i in range(n):
+        ti = th[i]
+        inc = (seg_end <= ti + eps) & (seg_start >= ti - window_hours - eps)
+        out_m = (seg_start >= ti - eps) & (seg_end <= ti + window_hours + eps)
+        a_in, _ = _heading_resultant(w[inc], he[inc], hn[inc], min_coherence)
+        a_out, _ = _heading_resultant(w[out_m], he[out_m], hn[out_m], min_coherence)
+        if np.isfinite(a_in) and np.isfinite(a_out):
+            out[i] = abs(_circular_diff_deg(a_out, a_in))
+    g["sustained_deflection_deg"] = out
+    return g

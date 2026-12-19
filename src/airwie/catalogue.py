@@ -9,12 +9,13 @@ diagnostics.
 """
 
 from dataclasses import asdict, dataclass, field
-from typing import Optional
 
 import pandas as pd
 
 EVENT_TYPES = ("blocking_associated_stall", "blocking_associated_deflection", "blocking_associated_both")
-CURATION_STATUS = ("candidate", "accepted", "rejected", "needs_review")
+# `provisionally_selected`: automatically selected by the pipeline but NOT yet reviewed -- it must not be
+# reported as a scientifically `accepted` event until the physical interaction has been checked.
+CURATION_STATUS = ("candidate", "provisionally_selected", "accepted", "rejected", "needs_review")
 
 
 @dataclass
@@ -23,15 +24,15 @@ class EventRecord:
     storm_name: str
     year: int
     event_type: str                         # one of EVENT_TYPES (or "" if not yet classified)
-    storm_start: Optional[str] = None       # ISO8601
-    storm_end: Optional[str] = None
-    interaction_start: Optional[str] = None
-    interaction_end: Optional[str] = None
-    blocking_start: Optional[str] = None
-    blocking_end: Optional[str] = None
+    storm_start: str | None = None       # ISO8601
+    storm_end: str | None = None
+    interaction_start: str | None = None
+    interaction_end: str | None = None
+    blocking_start: str | None = None
+    blocking_end: str | None = None
     selection_reason: str = ""
     physical_features: dict = field(default_factory=dict)
-    joint_rarity: Optional[float] = None
+    joint_rarity: float | None = None
     reference_sources: list = field(default_factory=list)
     curation_status: str = "candidate"      # one of CURATION_STATUS
 

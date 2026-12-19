@@ -23,8 +23,6 @@ the data; they live in configs/default.yaml under `interaction`.
 import numpy as np
 import pandas as pd
 
-from airwie.tc_tracker import haversine_km
-
 
 def tc_to_block_bearing(tc_lat, tc_lon, blk_lat, blk_lon):
     """Initial great-circle bearing from the TC to the block centroid (deg from north, 0=N, 90=E)."""
@@ -97,9 +95,11 @@ DEFAULTS = dict(
     block_radius_km=2000.0,        # screening only
     stall_speed_kmh=8.0, stall_min_hours=48.0,
     deflection_deg=60.0, deflection_window_hours=24.0,
+    deflection_min_speed_kmh=8.0,  # below this translation speed the heading is noise -> masked
     anomaly_min_ms=3.0,            # a "present" steering anomaly
     opposing_s_parallel_ms=-3.0,   # anomaly opposing expected motion
     consistency_cos=0.5,           # anomaly aligned with the block's anticyclonic flow
+    min_interaction_hours=24.0,    # block + anomaly + unusual motion must co-occur this long (4 x 6 h)
 )
 
 
