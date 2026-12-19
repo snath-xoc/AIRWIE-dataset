@@ -4,19 +4,7 @@ A reproducible framework for identifying and diagnosing physically iconic **trop
 atmospheric blocking** interactions, for the AIRWIE protocol (Nath & Palmer 2026, *Can AI models
 reliably forecast extreme weather events?*, Nature). The long-term aim is a curated catalogue of
 iconic events that can be excluded from the ERA5 training data of ECMWF's AIFS model so the retrained
-model can be evaluated on extremes absent from training. **Scope now: TC–blocking only; no AIFS
-retraining; no other event classes.**
-
-Development/diagnostic storms: **Harvey (2017)**, **Sandy (2012)**, **Allison (2001)**, **Ike (2008)**.
-
-## Status
-
-| Checkpoint | State |
-|---|---|
-| 1 — repository repair (installs, imports, tests) | **done** |
-| 2 — baseline experiment on the four storms | **runnable** (needs ERA5 access to execute) |
-| 3+ — blocking index, steering anomalies, TC motion, rarity, catalogue | scaffolded as documented stubs |
-
+model can be evaluated on extremes absent from training.
 ## Install & test
 
 ```bash
