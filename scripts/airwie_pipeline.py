@@ -29,8 +29,9 @@ sys.path.insert(0, str(ROOT / "src"))
 from airwie import airwie_pipeline as ap
 from airwie import config as cfgmod
 
-SCHEMA = "v0.3"            # bump invalidates the by_year cache when the record schema changes
+SCHEMA = "v0.4"            # bump invalidates the by_year cache when the record schema changes
 # v0.3: North-Atlantic basin fix (recomputes NA storms' steering) + interaction/block interval columns.
+# v0.4: added the episode-based classifier placeholder columns (episode_*).
 
 
 def _atomic(df_or_text, path):

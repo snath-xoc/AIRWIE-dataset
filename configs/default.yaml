@@ -80,3 +80,22 @@ interaction:
   opposing_s_parallel_ms: -3.0     # steering anomaly opposing expected motion (negative S-parallel)
   consistency_cos: 0.5             # anomaly aligned with the block's anticyclonic flow
   min_interaction_hours: 24.0      # block + steering anomaly + unusual motion must co-occur this long
+
+# --- Parallel physical PATHWAYS for the episode classifier (airwie.blocking_enrichment.classify_pathways).
+#     An episode qualifies if it satisfies AT LEAST ONE pathway; none of these are tuned to any storm. ---
+pathways:
+  lead_hours: 48.0                 # circulation/steering lead allowance before the motion episode
+  min_episode_hours: 12.0          # a contiguous sustained-motion run must span this long to be an episode
+  weak_steering_ms: 3.0            # absolute environmental steering at/below this is "weak" (Pathway C)
+  deficit_fraction: 0.5            # event steering speed <= this x TC-conditioned clim speed = a deficit
+  circulation_sigma: 1.5           # block/ridge standardised-anomaly strength for "strong" circulation
+  circ_min_persist_hours: 48.0     # circulation must persist this long within the episode window (A)
+  anomaly_min_persist_hours: 24.0  # steering-vector anomaly must persist this long (B)
+  weak_min_persist_hours: 48.0     # weak steering must persist this long during the stall (C)
+
+# --- Mechanism-specific iconicity weights (airwie.airwie_pipeline.add_pathway_iconicity). Equal by
+#     default; each list weights that pathway's percentile-normalised diagnostics in order. ---
+iconicity:
+  weights_circulation_stall: [1.0, 1.0, 1.0, 1.0]   # stall_dur, circ_strength, circ_persist, coherence
+  weights_steering_motion:   [1.0, 1.0, 1.0, 1.0]   # anom_mag, anom_persist, motion_severity, coherence
+  weights_weak_steering:     [1.0, 1.0, 1.0, 1.0]   # stall_dur, abs_weakness, deficit, weak_persist

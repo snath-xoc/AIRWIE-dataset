@@ -70,6 +70,28 @@ def interaction_cfg_from(conf):
     return merged
 
 
+def pathways_cfg_from(conf):
+    """Pathway thresholds (airwie.blocking_enrichment.PATHWAY_DEFAULTS merged with the config `pathways`)."""
+    from airwie.blocking_enrichment import PATHWAY_DEFAULTS
+    merged = dict(PATHWAY_DEFAULTS)
+    for k, v in (conf.get("pathways") or {}).items():
+        if k in PATHWAY_DEFAULTS:
+            merged[k] = v
+    return merged
+
+
+def iconicity_weights_from(conf):
+    """Per-pathway iconicity weights (equal by default), merged with the config `iconicity` section."""
+    d = dict(weights_circulation_stall=[1.0, 1.0, 1.0, 1.0],
+             weights_steering_motion=[1.0, 1.0, 1.0, 1.0],
+             weights_weak_steering=[1.0, 1.0, 1.0, 1.0])
+    for k in d:
+        v = (conf.get("iconicity") or {}).get(k)
+        if v:
+            d[k] = [float(x) for x in v]
+    return d
+
+
 def tc_cfg_from(conf):
     """Flatten the `detection` section into a DEFAULT_CFG-shaped dict (in-code defaults fill any gaps)."""
     merged = dict(DEFAULT_CFG)
@@ -103,7 +125,7 @@ def record_provenance(conf, out_dir, extra=None):
 
     prov = dict(conf)
     prov["_provenance"] = dict(
-        utc_time=_dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
+        utc_time=_dt.datetime.now(_dt.UTC).isoformat(timespec="seconds"),
         git_commit=_git_commit(),
         **_package_versions(),
         **(extra or {}),

@@ -84,9 +84,14 @@ def max_duration_below(values, times, threshold, max_gap_factor=1.5):
     """
     Longest continuous span (HOURS, by timestamp) over which `values` stays <= threshold.
 
-    A run is broken when the gap to the next qualifying point exceeds max_gap_factor x the median
-    sampling interval -- so a missing timestamp does not merge two separate low-speed episodes, and
-    extra sub-interval points do not inflate the count. Returns (max_hours, run_start_time, run_end_time).
+    DURATION CONVENTION (shared by max_duration_below, sustained_run_mask and
+    airwie.blocking_enrichment.max_true_duration): a run's duration is the ELAPSED TIME from its first to
+    its last qualifying timestamp, i.e. (last - first). So N consecutive 6-hourly points span (N-1) x 6 h
+    -- FIVE points = 24 h, NINE points = 48 h. A single point is 0 h. A run is broken when the gap to the
+    next qualifying point exceeds max_gap_factor x the median sampling interval, so a missing synoptic
+    time does not merge two episodes and extra sub-interval points do not inflate the count.
+
+    Returns (max_hours, run_start_time, run_end_time).
     """
     t = pd.DatetimeIndex(times)
     v = np.asarray(values, float)
@@ -115,6 +120,45 @@ def max_duration_below(values, times, threshold, max_gap_factor=1.5):
             best = (float(hours), t[i], t[j])
         i = j + 1
     return best
+
+
+def sustained_run_mask(flag, times, min_hours, max_gap_factor=1.5):
+    """
+    Boolean mask marking the points that BELONG TO a sustained episode: a maximal gap-aware run of
+    True `flag` values whose elapsed span (first..last qualifying timestamp) is >= `min_hours`.
+
+    This is what turns a pointwise threshold crossing into an episode: isolated or short clusters of
+    True points (e.g. a single <=8 km/h slowdown that is not part of a 48 h stall) are left False; only
+    runs that actually persist for min_hours are marked, and every point inside such a run is marked.
+    Uses the same elapsed-time / gap convention as max_duration_below (see its docstring: N points span
+    (N-1) x 6 h, so a 48 h stall needs 9 consecutive 6-hourly points).
+    """
+    t = pd.DatetimeIndex(times)
+    f = np.asarray(flag, bool)
+    n = len(t)
+    out = np.zeros(n, bool)
+    if n < 2:
+        return out
+    order = np.argsort(t.values)
+    ts, fs = t[order], f[order]
+    tv = ts.values
+    hr = np.timedelta64(1, "h")
+    dt_h = np.diff(tv) / hr
+    step = np.nanmedian(dt_h[dt_h > 0]) if np.any(dt_h > 0) else np.nan
+    sorted_out = np.zeros(n, bool)
+    i = 0
+    while i < n:
+        if not fs[i]:
+            i += 1
+            continue
+        j = i
+        while j + 1 < n and fs[j + 1] and (tv[j + 1] - tv[j]) / hr <= max_gap_factor * step:
+            j += 1
+        if (tv[j] - tv[i]) / hr >= min_hours:
+            sorted_out[i:j + 1] = True
+        i = j + 1
+    out[order] = sorted_out                              # map back to the input order
+    return out
 
 
 def _circular_diff_deg(b2, b1):

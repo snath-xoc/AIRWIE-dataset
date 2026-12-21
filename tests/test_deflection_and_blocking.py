@@ -6,8 +6,11 @@
 import numpy as np
 import pandas as pd
 
+from airwie import airwie_pipeline as ap
 from airwie import blocking_enrichment as be
-from airwie.tc_motion import sustained_track_deflection, track_deflection
+from airwie import config as cfgmod
+from airwie.tc_motion import (sustained_run_mask, sustained_track_deflection,
+                              track_deflection)
 
 
 def _track(lats, lons, start="2005-08-25", freq="6h"):
@@ -124,3 +127,45 @@ def test_enrich_no_block_when_far():
                           radius_km=2000.0, min_interaction_hours=24.0)
     assert enr["block_id"] == 0 and enr["blocking_pass"] is False
     assert enr["block_status"] == "no_persistent_block"
+
+
+def test_sustained_run_mask_excludes_short_runs():
+    t = pd.date_range("2017-08-20", periods=16, freq="6h")
+    flag = np.zeros(16, bool)
+    flag[5] = True                                   # an isolated True point
+    flag[8:13] = True                                # a 5-point run = 24 h elapsed
+    m48 = sustained_run_mask(flag, t, min_hours=48.0)
+    assert not m48.any()                             # neither clears 48 h
+    m24 = sustained_run_mask(flag, t, min_hours=24.0)
+    assert m24[8:13].all() and not m24[5]            # the 24 h run is marked, the isolated point is not
+
+
+def test_storm_motion_episode_vs_pointwise_stall():
+    # a 24 h slowdown (5 stationary points) then fast motion: the pointwise flag marks the slow points,
+    # but the EPISODE mask does not, because the stall is shorter than stall_min_hours (48 h).
+    icfg = cfgmod.interaction_cfg_from(cfgmod.load_config())
+    stationary = [(20.0, -60.0)] * 5                 # 24 h at one spot (speed ~ 0)
+    moving = [(20.0, -60.0 - 1.0 * k) for k in range(1, 12)]   # then ~18 km/h
+    lats = [p[0] for p in stationary + moving]
+    lons = [p[1] for p in stationary + moving]
+    g = pd.DataFrame(dict(sid="X", season=2017, basin="NA",
+                          time=pd.date_range("2017-08-20", periods=len(lats), freq="6h"),
+                          lat=lats, lon=lons, wind_kt=60, steer_u=1.0, steer_v=0.0))
+    g6, summ = ap.storm_motion(g, icfg)
+    assert summ["stall_hours"] < 48 and not summ["is_stall"]        # only a 24 h stall
+    assert g6["unusual_motion"].to_numpy()[:5].any()               # pointwise: the slow points count
+    assert not g6["unusual_episode"].to_numpy().any()              # episode: a 24 h stall is not an episode
+
+
+def test_storm_motion_episode_marks_real_stall():
+    icfg = cfgmod.interaction_cfg_from(cfgmod.load_config())
+    stationary = [(20.0, -60.0)] * 10                # 54 h at one spot -> a real stall episode
+    moving = [(20.0, -60.0 - 1.0 * k) for k in range(1, 5)]
+    lats = [p[0] for p in stationary + moving]
+    lons = [p[1] for p in stationary + moving]
+    g = pd.DataFrame(dict(sid="Y", season=2017, basin="NA",
+                          time=pd.date_range("2017-08-20", periods=len(lats), freq="6h"),
+                          lat=lats, lon=lons, wind_kt=60, steer_u=1.0, steer_v=0.0))
+    g6, summ = ap.storm_motion(g, icfg)
+    assert summ["is_stall"] and summ["stall_hours"] >= 48
+    assert g6["unusual_episode"].to_numpy()[:10].any()            # the stall points are a qualifying episode
