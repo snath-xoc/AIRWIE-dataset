@@ -23,6 +23,7 @@ dependencies = [
 dev = ["pytest"]
 validate = ["netCDF4"]                               # era5_vs_ibtracs / reference_tracks: read IBTrACS .nc
 viz = ["matplotlib>=3.5", "cartopy>=0.21", "pillow>=9.0"]   # Checkpoint-3 diagnostic maps
+diversity = ["global-land-mask"]                            # actual coastline for the landfall/coastal layer
 
 [tool.setuptools.packages.find]
 where = ["src"]
