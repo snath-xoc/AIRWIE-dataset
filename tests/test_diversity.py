@@ -43,7 +43,9 @@ def test_coastal_landfall_stall_and_categories():
     it = lf.intensity_descriptors(g6, g6["time"].iloc[2], g6["time"].iloc[9], cl["first_landfall_time"])
     labels, setting, _has_stall, _has_defl = lf.physical_categories(
         g6, g6["time"].iloc[2], g6["time"].iloc[9], stall, defl, cl["coastal_setting"], it)
-    assert setting == "coastal" and "coastal_landfall_stall" in labels
+    assert setting == "coastal" and "coastal_stall" in labels
+    assert cl["made_landfall"] is False or cl["made_landfall"] is True   # landfall is a separate flag
+    assert "post_landfall_interaction" in cl
 
 
 def test_oceanic_stall_category():

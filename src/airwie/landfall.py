@@ -69,7 +69,12 @@ def coastal_landfall(g6, coast, episode_start, episode_end, stall_episode,
     slow_near_hours = max_true_duration(slow_near, t)[0]
     post = (t >= lf_time) if made else np.zeros(len(t), bool)
     stall_after_landfall = bool(sustained_run_mask((speed <= stall_speed_kmh) & post, t, stall_min_hours).any())
+    # THREE DISTINCT CONCEPTS kept separate (Task 4):
+    #   coastal_setting        -- the interaction happened within the near-coast band (proximity only)
+    #   made_landfall          -- the track centre actually crossed onto land at some point
+    #   post_landfall_interaction -- the interaction EPISODE continued after the first landfall
     coastal_setting = bool((near & ep).any()) if ep.any() else bool(near.any())
+    post_landfall_interaction = bool(made and ep.any() and (ep & (t >= lf_time)).any())
     return dict(
         made_landfall=made, first_landfall_time=str(lf_time) if lf_time is not None else None,
         min_dist_coast_km=round(float(np.nanmin(dist)), 0),
@@ -77,6 +82,7 @@ def coastal_landfall(g6, coast, episode_start, episode_end, stall_episode,
         slow_within_200km_hours=round(float(slow_near_hours), 1),
         sustained_stall_after_landfall=stall_after_landfall,
         coastal_setting=coastal_setting,
+        post_landfall_interaction=post_landfall_interaction,
         _dist=dist,                              # kept for the landward test (not written)
     )
 
@@ -150,7 +156,12 @@ def intensity_descriptors(g6, episode_start, episode_end, first_landfall_time, t
 
 def physical_categories(g6, episode_start, episode_end, stall_episode, deflection_episode,
                         coastal, intensity):
-    """Assign the applicable physical-category labels (multiple allowed)."""
+    """Assign the applicable physical-category labels (multiple allowed).
+
+    Category names describe the SETTING (coastal vs oceanic) and the MOTION (stall vs deflection) only;
+    they deliberately DO NOT imply landfall (Task 4). Whether the storm actually made landfall is a
+    separate flag (coastal_landfall.made_landfall), and the intensity-transition label is kept separate
+    from the landfall/coastal classification."""
     t = pd.DatetimeIndex(g6["time"])
     ep = _episode_mask(t, episode_start, episode_end)
     ep = ep if ep.any() else np.ones(len(t), bool)
@@ -159,9 +170,9 @@ def physical_categories(g6, episode_start, episode_end, stall_episode, deflectio
     setting = "coastal" if coastal else "oceanic"
     labels = []
     if has_stall:
-        labels.append(f"{'coastal_landfall' if coastal else 'oceanic'}_stall")
+        labels.append(f"{setting}_stall")
     if has_defl:
-        labels.append(f"{'coastal_landfall' if coastal else 'oceanic'}_deflection")
+        labels.append(f"{setting}_deflection")
     intens_change = max(abs(intensity.get("intensity_change_during_episode_kt") or 0),
                         abs(intensity.get("max_24h_intensification_kt") or 0),
                         abs(intensity.get("max_24h_weakening_kt") or 0))

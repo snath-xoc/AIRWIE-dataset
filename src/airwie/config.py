@@ -92,6 +92,16 @@ def iconicity_weights_from(conf):
     return d
 
 
+def impacts_cfg_from(conf):
+    """Physical-impact reporting parameters (airwie.precip / airwie.wind), with in-code fallbacks."""
+    d = dict(radius_km=500.0, sensitivity_radius_km=800.0, heavy_rain_mm_h=10.0, area_thresh_mm=200.0,
+             strong_wind_ms=17.0, wind_thresholds_ms=[17.0, 25.0, 33.0])
+    for k, v in (conf.get("impacts") or {}).items():
+        if k in d:
+            d[k] = v
+    return d
+
+
 def tc_cfg_from(conf):
     """Flatten the `detection` section into a DEFAULT_CFG-shaped dict (in-code defaults fill any gaps)."""
     merged = dict(DEFAULT_CFG)

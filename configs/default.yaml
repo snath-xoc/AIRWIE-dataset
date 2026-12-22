@@ -99,3 +99,14 @@ iconicity:
   weights_circulation_stall: [1.0, 1.0, 1.0, 1.0]   # stall_dur, circ_strength, circ_persist, coherence
   weights_steering_motion:   [1.0, 1.0, 1.0, 1.0]   # anom_mag, anom_persist, motion_severity, coherence
   weights_weak_steering:     [1.0, 1.0, 1.0, 1.0]   # stall_dur, abs_weakness, deficit, weak_persist
+
+# --- Physical-impact layer (airwie.precip / airwie.wind; scripts/airwie_physical_impacts.py). These are
+#     DESCRIPTIVE/reporting parameters only -- they do not change eligibility or selection, and the
+#     labels are reported as continuous percentile ranks, not hard thresholds. ---
+impacts:
+  radius_km: 500.0                 # storm-following swath radius for TC-attributed rainfall/wind
+  sensitivity_radius_km: 800.0     # optional wider-radius sensitivity for headline rainfall
+  heavy_rain_mm_h: 10.0            # in-swath hourly rate for "sustained heavy rainfall" duration (reporting)
+  area_thresh_mm: 200.0            # "area receiving at least this in 72 h"
+  strong_wind_ms: 17.0             # in-swath 10 m speed for "duration of strong winds" (reporting)
+  wind_thresholds_ms: [17.0, 25.0, 33.0]   # areas exceeding gale / storm / hurricane-force
