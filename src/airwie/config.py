@@ -92,6 +92,17 @@ def iconicity_weights_from(conf):
     return d
 
 
+def basin_motion_cfg_from(conf):
+    """Basin-relative motion-reference parameters (airwie.basin_motion), with in-code fallbacks."""
+    d = dict(reference_period=[1980, 2022], percentile=95, min_storms=30,
+             stall_speed_kmh=8.0, deflection_window_hours=24.0, deflection_min_speed_kmh=8.0,
+             deflection_min_coherence=0.5, quantile_convention="nearest-rank")
+    for k, v in (conf.get("basin_motion") or {}).items():
+        if k in d:
+            d[k] = v
+    return d
+
+
 def impacts_cfg_from(conf):
     """Physical-impact reporting parameters (airwie.precip / airwie.wind), with in-code fallbacks."""
     d = dict(radius_km=500.0, sensitivity_radius_km=800.0, heavy_rain_mm_h=10.0, area_thresh_mm=200.0,

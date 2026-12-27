@@ -110,3 +110,17 @@ impacts:
   area_thresh_mm: 200.0            # "area receiving at least this in 72 h"
   strong_wind_ms: 17.0             # in-swath 10 m speed for "duration of strong winds" (reporting)
   wind_thresholds_ms: [17.0, 25.0, 33.0]   # areas exceeding gale / storm / hurricane-force
+
+# --- Basin-relative unusual-motion reference (airwie.basin_motion; scripts/airwie_basin_thresholds.py).
+#     Rarity of stall/deflection is judged against each basin's own historical IBTrACS distribution
+#     (95th percentile), not a global fixed threshold. The 8 km/h and 24 h physical definitions are
+#     unchanged; only the threshold becomes basin-relative. Sparse basins -> insufficient_reference. ---
+basin_motion:
+  reference_period: [1980, 2022]
+  percentile: 95
+  min_storms: 30                   # below this a basin reference is insufficient_reference (e.g. SA)
+  stall_speed_kmh: 8.0
+  deflection_window_hours: 24.0
+  deflection_min_speed_kmh: 8.0
+  deflection_min_coherence: 0.5
+  quantile_convention: nearest-rank

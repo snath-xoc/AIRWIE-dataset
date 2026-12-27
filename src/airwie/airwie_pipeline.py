@@ -116,9 +116,16 @@ def completed_years(ref_df, drop_last=False):
     return years[:-1] if (drop_last and len(years) > 1) else years
 
 
-def storm_motion(storm_df, icfg, step_hours=STEP_HOURS):
+def storm_motion(storm_df, icfg, step_hours=STEP_HOURS,
+                 episode_stall_min_hours=None, episode_deflection_deg=None):
     """Per-point motion frame for one storm (6-hourly): translation speed, sustained deflection, and the
     motion flags. Returns (g6, summary dict). Two per-point motion masks are produced and kept distinct:
+
+    BASIN-RELATIVE OPTION (revised AIRWIE): `episode_stall_min_hours` / `episode_deflection_deg`, when
+    given, replace the FIXED stall-duration / deflection thresholds *for the EPISODE masks only* (the
+    basin-specific 95th percentiles from airwie.basin_motion). The STRICT pointwise flag and the summary
+    is_stall/is_deflection/motion_pass stay on the fixed icfg thresholds, so the strict classifier is
+    unchanged and remains available for comparison. Defaults (None) reproduce the original behaviour.
 
       * `unusual_motion` -- the POINTWISE flag (speed <= stall_speed OR sustained_deflection >= threshold
         at that point). Unchanged; it is what the STRICT classifier consumes.
@@ -150,10 +157,12 @@ def storm_motion(storm_df, icfg, step_hours=STEP_HOURS):
     is_defl = np.isfinite(max_sust) and max_sust >= icfg["deflection_deg"]
     # pointwise flag (STRICT classifier): near-stationary OR a sustained heading change at that point
     unusual = ((speed <= icfg["stall_speed_kmh"]) | (np.nan_to_num(sust, nan=0.0) >= icfg["deflection_deg"]))
-    # episode-membership flag (EPISODE classifier): only points inside a SUSTAINED stall or deflection
-    stall_episode = sustained_run_mask(speed <= icfg["stall_speed_kmh"], g6["time"],
-                                       min_hours=icfg["stall_min_hours"])
-    deflection_episode = np.nan_to_num(sust, nan=0.0) >= icfg["deflection_deg"]
+    # episode-membership flag (EPISODE classifier): only points inside a SUSTAINED stall or deflection.
+    # Basin-relative thresholds override the fixed ones here when supplied (strict flag above is untouched).
+    ep_stall_min = icfg["stall_min_hours"] if episode_stall_min_hours is None else float(episode_stall_min_hours)
+    ep_defl_thr = icfg["deflection_deg"] if episode_deflection_deg is None else float(episode_deflection_deg)
+    stall_episode = sustained_run_mask(speed <= icfg["stall_speed_kmh"], g6["time"], min_hours=ep_stall_min)
+    deflection_episode = np.nan_to_num(sust, nan=0.0) >= ep_defl_thr
     unusual_episode = stall_episode | deflection_episode
     out = g6.copy()
     out["unusual_motion"] = unusual

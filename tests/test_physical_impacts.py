@@ -313,3 +313,16 @@ def test_sandy_landward_and_landfall_timing():
     lw = lf.landward_deflection(g6, coast, t[1], t[5], 8.0)
     assert lw["landward_deflection"] is True and lw["approached_coast_km"] > 0
     assert cl["coastal_setting"] is True
+
+
+def test_coops_observations_without_predictions_no_merge_error():
+    # observations present but NO tide predictions (the crash case): must not raise, residual is NaN,
+    # total water level still recorded, status ok.
+    from airwie import coastal_water as cwm
+    trk = pd.DataFrame(dict(time=pd.date_range("2012-10-28", periods=8, freq="6h"),
+                            lat=[39.5] * 8, lon=[-74.2] * 8))
+    rec = cwm.storm_water_levels(_FakeCoops(with_pred=False), "2012296N14283", trk,
+                                 landfall_time=pd.Timestamp("2012-10-30"), datum="MSL")
+    assert rec["status"] == "ok" and rec["n_gauges_valid"] == 1
+    assert np.isnan(rec["max_coastal_residual_m"])
+    assert rec["max_total_water_level_m"] > 0 and rec["residual_method"] == "observed_only_no_prediction"

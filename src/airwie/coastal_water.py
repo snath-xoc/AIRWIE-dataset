@@ -48,6 +48,11 @@ DEFAULT_DATUM = "MSL"             # mean sea level; residual is datum-independen
 _NO_OBS_NOTE = ("No usable tide-gauge observations ingested. Missing water level is NOT zero surge.")
 
 
+def _empty_series():
+    """A typed empty (time, value) frame so a downstream merge_asof never hits an object-dtype key."""
+    return pd.DataFrame({"time": pd.Series([], dtype="datetime64[ns]"), "value": pd.Series([], dtype=float)})
+
+
 # --------------------------------------------------------------------------- honest no-observation record
 def empty_record(sid, storm_name=None, season=None, basin=None, status="no_observations", note=_NO_OBS_NOTE):
     return {
@@ -113,14 +118,13 @@ class CoopsClient:
         key = f"{product}_{station}_{p['begin_date']}_{p['end_date']}_{datum}"
         data = self._cached(key, lambda: self._get_json(COOPS_DATA, p))
         recs = (data or {}).get("data") or (data or {}).get("predictions") or []
-        if not recs:
-            return pd.DataFrame(columns=["time", "value"])
-        df = pd.DataFrame(recs)
+        df = pd.DataFrame(recs) if recs else pd.DataFrame()
         val = "v" if "v" in df else ("value" if "value" in df else None)
-        if val is None:
-            return pd.DataFrame(columns=["time", "value"])
-        out = pd.DataFrame(dict(time=pd.to_datetime(df["t"]), value=pd.to_numeric(df[val], errors="coerce")))
-        return out.dropna(subset=["value"]).reset_index(drop=True)
+        if val is None or "t" not in df:
+            return _empty_series()
+        out = pd.DataFrame(dict(time=pd.to_datetime(df["t"], errors="coerce"),
+                                value=pd.to_numeric(df[val], errors="coerce")))
+        return out.dropna(subset=["time", "value"]).reset_index(drop=True)
 
 
 # --------------------------------------------------------------------------- per-storm ingestion
@@ -166,10 +170,15 @@ def storm_water_levels(client, sid, track, landfall_time=None, datum=DEFAULT_DAT
         if obs is None or len(obs) == 0:
             continue
         n_valid += 1
-        merged = pd.merge_asof(obs.sort_values("time"), prd.sort_values("time"), on="time",
-                               direction="nearest", tolerance=pd.Timedelta("30min"),
-                               suffixes=("_obs", "_pred"))
-        merged["residual"] = merged["value_obs"] - merged["value_pred"] if "value_pred" in merged else np.nan
+        obs = obs.assign(time=pd.to_datetime(obs["time"])).sort_values("time")
+        if prd is not None and len(prd):
+            prd = prd.assign(time=pd.to_datetime(prd["time"])).sort_values("time")
+            merged = pd.merge_asof(obs, prd, on="time", direction="nearest",
+                                   tolerance=pd.Timedelta("30min"), suffixes=("_obs", "_pred"))
+            merged["residual"] = merged["value_obs"] - merged["value_pred"]
+        else:                                                # observations but no tide prediction available
+            merged = obs.rename(columns={"value": "value_obs"})
+            merged["residual"] = np.nan
         max_total = float(merged["value_obs"].max())
         if merged["residual"].notna().any():
             imax = int(merged["residual"].idxmax())

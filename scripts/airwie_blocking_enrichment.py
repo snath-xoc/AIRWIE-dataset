@@ -41,9 +41,11 @@ from airwie import era5_io
 STATUS_FROM_BLOCK = {"block_interaction": ap.ST_CANDIDATE,
                      "block_near_no_interaction": ap.ST_NO_INTERACTION,
                      "no_persistent_block": ap.ST_NO_BLOCK}
-BLK_SCHEMA = "v0.3"            # bump invalidates the by_year_blocking cache when the record schema changes
+BLK_SCHEMA = "v0.4"            # bump invalidates the by_year_blocking cache when the record schema changes
 # v0.2: added the parallel episode-based classifier columns (episode_*).
 # v0.3: broadened to all motion-pass storms + added the three-pathway classifier columns (pw_*).
+# v0.4: blocking evaluated for ALL storms (not only motion-pass) + blocking_evaluated/blocking_detected
+#       states + basin-relative episode thresholds (sections 4-5 of the revised selection).
 
 
 def _log(msg):
@@ -88,41 +90,64 @@ EPISODE_FIELDS = ["episode_pass", "episode_status", "episode_circulation_type", 
                   "anomaly_start", "anomaly_end", "episode_interaction_start", "episode_interaction_end"]
 
 
-def enrich_year(ref, motion_year, ds, year, clim, bcfg, icfg, pcfg, coarse_deg):
-    """Enrich every MOTION-pass storm of the year. The strict and episode classifiers run only for
-    storms that also passed strict steering (`is_pending`), unchanged. The PATHWAY classifier runs for
-    all motion-pass storms, so pathways A/C can admit storms the strict steering gate rejected
-    (criteria are evaluated independently, not sequentially)."""
+def enrich_year(ref, storm_year, ds, year, clim, bcfg, icfg, pcfg, coarse_deg, basin_th=None):
+    """Enrich every storm of the year (revised AIRWIE, section 4: blocking is evaluated for ALL storms,
+    independent of motion eligibility). For each storm the block association is run over the whole track
+    (airwie.blocking_enrichment.associate_blocks_to_track), so `blocking_evaluated` / `blocking_detected`
+    are set regardless of whether the motion is unusual -- this is what lets a storm like Catarina be
+    examined for blocking even though it has no unusual motion.
+
+    `blocking_evaluated` has three states (section 4):
+      * True  + blocking_detected True  -> evaluated, a qualifying persistent block/ridge was found;
+      * True  + blocking_detected False -> evaluated, no qualifying object found;
+      * False (track too short)         -> not evaluated.
+
+    The STRICT classifier still runs only for strict-steering `is_pending` storms (unchanged, for
+    comparison). The EPISODE classifier now runs for ALL storms, using BASIN-RELATIVE motion-episode
+    thresholds (`basin_th`) where the basin reference is sufficient; the PATHWAY classifier runs for all."""
     events, block_ids, zscore, btimes, blat, blon = detect_year_blocks(ds, year, clim, bcfg, coarse_deg)
-    _log(f"{year}: {len(events)} blocking objects; enriching {len(motion_year)} motion-pass storms "
-         "(strict/episode for pending + pathways for all)")
+    _log(f"{year}: {len(events)} blocking objects; evaluating blocking for ALL {len(storm_year)} storms "
+         "(strict for pending; episode+pathways+blocking for all)")
     sigma = bcfg["sigma"]
     rows = []
-    for _, mrow in motion_year.iterrows():
+    for _, mrow in storm_year.iterrows():
         sid = mrow["sid"]; is_pending = (mrow["status"] == ap.ST_PENDING)
         g = ref[ref["sid"] == sid]
         if len(g) < 3:
-            rows.append(dict(sid=sid))
+            rows.append(dict(sid=sid, blocking_evaluated=False, blocking_detected=False))
             continue
         basin = g["basin"].iloc[0]; season = int(g["season"].iloc[0])
-        g6, _ = ap.storm_motion(g, icfg)
+        q_s, q_d = _basin_episode_thresholds(basin_th, basin)
+        g6, _ = ap.storm_motion(g, icfg, episode_stall_min_hours=q_s, episode_deflection_deg=q_d)
         anomaly_present, _ = ap.storm_steering_anomaly(g6, ref, icfg, sid, season, basin, n_boot=0)
         steer_df = ap.steering_series(g6, ref, icfg, sid, season, basin, n_boot=0)
         track = g6[["time", "lat", "lon"]]
         row = dict(sid=sid)
+
+        # --- SECTION 4: motion-INDEPENDENT blocking evaluation for every storm ---
+        dist, bid, near = be.associate_blocks_to_track(track, block_ids, btimes, blat, blon,
+                                                       radius_km=icfg["block_radius_km"])
+        dom, _attr = be._dominant_block(bid, near, events)
+        row["blocking_evaluated"] = True
+        row["blocking_detected"] = bool(dom > 0)
+        row["min_tc_block_km"] = round(float(np.nanmin(dist)), 0) if np.isfinite(dist).any() else np.nan
+        row["basin_episode_stall_min_hours"] = q_s
+        row["basin_episode_deflection_deg"] = q_d
+
         if is_pending:
             # STRICT classifier (unchanged) -> drives `status`; POINTWISE unusual-motion flag
             enr = be.enrich_storm(track, anomaly_present, g6["unusual_motion"].to_numpy(),
                                   block_ids, btimes, blat, blon, events,
                                   radius_km=icfg["block_radius_km"], min_interaction_hours=icfg["min_interaction_hours"])
             enr["status"] = STATUS_FROM_BLOCK[enr["block_status"]]
-            # EPISODE classifier (parallel); SUSTAINED-episode motion mask
-            epi = be.enrich_storm_episode(track, anomaly_present, g6["unusual_episode"].to_numpy(),
-                                          zscore, block_ids, btimes, blat, blon, events,
-                                          radius_km=icfg["block_radius_km"], sigma=sigma,
-                                          min_interaction_hours=icfg["min_interaction_hours"])
-            row.update(enr); row.update(epi)
-        # PATHWAY classifier (all motion-pass storms)
+            row.update(enr)
+        # EPISODE classifier -- now for ALL storms, using basin-relative episode masks
+        epi = be.enrich_storm_episode(track, anomaly_present, g6["unusual_episode"].to_numpy(),
+                                      zscore, block_ids, btimes, blat, blon, events,
+                                      radius_km=icfg["block_radius_km"], sigma=sigma,
+                                      min_interaction_hours=icfg["min_interaction_hours"])
+        row.update(epi)
+        # PATHWAY classifier (all storms)
         pw = be.classify_pathways(track, g6["stall_episode"].to_numpy(), g6["deflection_episode"].to_numpy(),
                                   steer_df, zscore, block_ids, btimes, blat, blon, events,
                                   radius_km=icfg["block_radius_km"], pcfg=pcfg)
@@ -131,7 +156,31 @@ def enrich_year(ref, motion_year, ds, year, clim, bcfg, icfg, pcfg, coarse_deg):
     return pd.DataFrame(rows)
 
 
-BLOCK_FIELDS = ["block_id", "block_strength_sigma", "block_duration_days", "min_tc_block_km",
+def _basin_episode_thresholds(basin_th, basin):
+    """(stall_min_hours, deflection_deg) basin-relative episode thresholds, or (None, None) when no basin
+    reference is supplied or the basin is insufficient -- in which case storm_motion keeps the fixed ones."""
+    if not basin_th:
+        return None, None
+    row = basin_th.get(basin)
+    if not row or str(row.get("status")) == "insufficient_reference":
+        return None, None
+    qs = row.get("q95_stall_hours"); qd = row.get("q95_deflection_deg")
+    return (float(qs) if qs is not None and np.isfinite(qs) else None,
+            float(qd) if qd is not None and np.isfinite(qd) else None)
+
+
+def _load_basin_thresholds(path):
+    """basin_motion_thresholds.csv -> {basin: row dict}. keep_default_na=False so the 'NA' basin code
+    survives as a string. Returns None when no file is given (fixed episode thresholds are then used)."""
+    if not path or not Path(path).exists():
+        return None
+    df = pd.read_csv(path, keep_default_na=False, na_values=["", "NaN", "nan", "NULL", "null", "#N/A"])
+    return {r["basin"]: r.to_dict() for _, r in df.iterrows()}
+
+
+BLOCK_FIELDS = ["blocking_evaluated", "blocking_detected", "basin_episode_stall_min_hours",
+                "basin_episode_deflection_deg",
+                "block_id", "block_strength_sigma", "block_duration_days", "min_tc_block_km",
                 "interaction_hours", "interaction_start", "interaction_end", "block_start", "block_end",
                 "blocking_pass", "interaction_pass", "block_status"] + EPISODE_FIELDS
 
@@ -147,6 +196,10 @@ def main(argv=None):
     pa.add_argument("--period-end", default=None)
     pa.add_argument("--aifs-index", default=None)
     pa.add_argument("--coarse-deg", type=float, default=2.5, help="Z500 block-detection grid spacing")
+    pa.add_argument("--basin-thresholds", default=None,
+                    help="basin_motion_thresholds.csv -> basin-relative episode thresholds (section 5)")
+    pa.add_argument("--motion-pass-only", action="store_true",
+                    help="restore the old behaviour: evaluate blocking only for motion-pass storms (comparison)")
     a = pa.parse_args(argv)
 
     conf = cfgmod.load_config(a.config)
@@ -162,11 +215,16 @@ def main(argv=None):
 
     cand = load_candidates(a.candidates)
     ref = ap.load_reference(a.reference)
-    # pathways are evaluated for every MOTION-pass storm (not only the strict-steering 'pending' set), so
-    # pathways A/C can admit storms the strict steering gate rejected.
-    motion = cand[cand["motion_pass"].map(lambda v: v is True or str(v).strip().lower() == "true")].copy()
-    years = sorted(int(y) for y in motion["season"].unique())
-    _log(f"{len(motion)} motion-pass storms across {len(years)} years: {years[:3]}... ")
+    basin_th = _load_basin_thresholds(a.basin_thresholds)
+    # SECTION 4: by default blocking is evaluated for EVERY storm, independent of motion. --motion-pass-only
+    # restores the old motion-gated behaviour for comparison.
+    if a.motion_pass_only:
+        storms = cand[cand["motion_pass"].map(lambda v: v is True or str(v).strip().lower() == "true")].copy()
+        _log(f"{len(storms)} MOTION-PASS storms (motion-gated mode)")
+    else:
+        storms = cand.copy()
+        _log(f"{len(storms)} storms (blocking evaluated for ALL, independent of motion)")
+    years = sorted(int(y) for y in storms["season"].unique())
 
     ds = era5_io.open_era5()
     clim, _, _ = build_or_load_climatology(ds, clim_years, bcfg, a.coarse_deg, cache_dir / "z500_clim.npz")
@@ -174,20 +232,20 @@ def main(argv=None):
     manifest = json.loads((cache_dir / "manifest.json").read_text()) if (cache_dir / "manifest.json").exists() else {"years": {}}
     enriched = []
     for y in years:
-        motion_year = motion[motion["season"] == y]
+        storm_year = storms[storms["season"] == y]
         cache = cache_dir / f"{y}.csv"
         cached = manifest["years"].get(str(y), {})
-        if cached.get("n_motion") == len(motion_year) and cached.get("schema") == BLK_SCHEMA and cache.exists():
+        if cached.get("n_storms") == len(storm_year) and cached.get("schema") == BLK_SCHEMA and cache.exists():
             enriched.append(pd.read_csv(cache))
             continue
         t0 = time.time()
-        df = enrich_year(ref, motion_year, ds, y, clim, bcfg, icfg, pcfg, a.coarse_deg)
+        df = enrich_year(ref, storm_year, ds, y, clim, bcfg, icfg, pcfg, a.coarse_deg, basin_th=basin_th)
         tmp = str(cache) + ".tmp"; df.to_csv(tmp, index=False); Path(tmp).replace(cache)
         n_pw = int(df["pw_candidate"].map(lambda v: v is True or str(v).strip().lower() == "true").sum()) if "pw_candidate" in df else 0
-        manifest["years"][str(y)] = dict(n_motion=len(motion_year), schema=BLK_SCHEMA, n_pathway_candidates=n_pw)
+        manifest["years"][str(y)] = dict(n_storms=len(storm_year), schema=BLK_SCHEMA, n_pathway_candidates=n_pw)
         (cache_dir / "manifest.json.tmp").write_text(json.dumps(manifest, indent=2))
         (cache_dir / "manifest.json.tmp").replace(cache_dir / "manifest.json")
-        _log(f"{y}: {n_pw}/{len(motion_year)} pathway candidates ({time.time() - t0:.0f}s)")
+        _log(f"{y}: {n_pw}/{len(storm_year)} pathway candidates ({time.time() - t0:.0f}s)")
         enriched.append(df)
 
     enr = pd.concat(enriched, ignore_index=True) if enriched else pd.DataFrame(columns=["sid"])
