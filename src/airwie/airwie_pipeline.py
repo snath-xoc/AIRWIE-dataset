@@ -49,6 +49,12 @@ CANDIDATE_COLUMNS = [
     "block_id", "block_strength_sigma", "block_duration_days", "min_tc_block_km", "interaction_hours",
     # exact strict episode windows (distinct from the full storm lifetime genesis..lysis above)
     "interaction_start", "interaction_end", "block_start", "block_end",
+    # blocking evaluated for ALL storms (revised milestone): motion-independent of the strict gate, so
+    # blocking_detected can be True while strict motion_pass is False. Never read a missing value as "no
+    # blocking" -- blocking_evaluated False means the storm was not assessed (e.g. too short a track).
+    "blocking_evaluated", "blocking_detected",
+    # per-basin episode thresholds actually applied to this storm (revised milestone)
+    "basin_episode_stall_min_hours", "basin_episode_deflection_deg",
     # EPISODE-based interaction (parallel classifier; circulation may be a block OR a ridge, kept distinct)
     "episode_pass", "episode_status", "episode_circulation_type", "episode_interaction_hours",
     "n_motion_episodes", "episode_block_id", "episode_block_sigma", "episode_ridge_max_sigma",

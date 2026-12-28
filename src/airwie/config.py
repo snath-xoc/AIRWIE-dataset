@@ -103,6 +103,30 @@ def basin_motion_cfg_from(conf):
     return d
 
 
+def genesis_environment_cfg_from(conf):
+    """Exceptional-genesis-environment pathway parameters (airwie.genesis_environment), with fallbacks.
+
+    reference_period      -- IBTrACS seasons used for genesis-location rarity and the shear climatology
+    annulus_inner/outer_km-- environmental ring (inner core excluded) for shear and descriptors
+    lead_hours            -- window before genesis over which shear is evaluated
+    low_shear_ms          -- low-shear threshold for the persistence diagnostic (reported, not a gate)
+    shear_climo_*         -- how the local-seasonal shear climatology is sampled (month half-width,
+                             spatial radius, years, max samples); it is a SEPARATE ERA5 climatology and
+                             never the TC-conditioned steering reference
+    genesis_bandwidth_km  -- Gaussian bandwidth for spatially-smoothed genesis density
+    min_storms            -- basins below this are insufficient_reference (e.g. SA, n=3)
+    combo_tail/combo_min_axes -- provisional-candidate combination rule (continuous, multi-axis)
+    """
+    d = dict(reference_period=[1980, 2022], annulus_inner_km=200.0, annulus_outer_km=800.0,
+             lead_hours=48.0, low_shear_ms=10.0, shear_climo_month_halfwidth=1,
+             shear_climo_radius_deg=5.0, shear_climo_years=[1980, 2022], shear_climo_max_samples=4000,
+             genesis_bandwidth_km=500.0, min_storms=30, combo_tail=0.10, combo_min_axes=3)
+    for k, v in (conf.get("genesis_environment") or {}).items():
+        if k in d:
+            d[k] = v
+    return d
+
+
 def impacts_cfg_from(conf):
     """Physical-impact reporting parameters (airwie.precip / airwie.wind), with in-code fallbacks."""
     d = dict(radius_km=500.0, sensitivity_radius_km=800.0, heavy_rain_mm_h=10.0, area_thresh_mm=200.0,

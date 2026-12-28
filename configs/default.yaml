@@ -124,3 +124,18 @@ basin_motion:
   deflection_min_speed_kmh: 8.0
   deflection_min_coherence: 0.5
   quantile_convention: nearest-rank
+
+genesis_environment:                # exceptional-genesis-environment pathway (airwie.genesis_environment)
+  reference_period: [1980, 2022]
+  annulus_inner_km: 200.0           # environmental ring excludes the inner storm circulation
+  annulus_outer_km: 800.0
+  lead_hours: 48.0                  # shear evaluated over the 48 h before genesis + genesis time
+  low_shear_ms: 10.0                # low-shear threshold for the persistence diagnostic (reported only)
+  shear_climo_month_halfwidth: 1    # +/- months included as "comparable season"
+  shear_climo_radius_deg: 5.0       # spatial radius for "comparable location"
+  shear_climo_years: [1980, 2022]
+  shear_climo_max_samples: 4000     # cap on climatology samples per genesis (cost control)
+  genesis_bandwidth_km: 500.0       # Gaussian bandwidth for spatially-smoothed genesis density
+  min_storms: 30                    # basins below this -> insufficient_reference (e.g. SA, n=3)
+  combo_tail: 0.10                  # a storm is "extreme" on an axis within this tail
+  combo_min_axes: 3                 # provisional candidate needs >= this many axes, spanning >= 2 families

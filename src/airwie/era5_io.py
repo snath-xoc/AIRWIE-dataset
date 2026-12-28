@@ -22,7 +22,11 @@ from airwie.tc_tracker import DEFAULT_CFG, Grid
 
 ARCO_PATH = "gs://gcp-public-data-arco-era5/ar/full_37-1h-0p25deg-chunk-1.zarr-v3"
 VARS = dict(mslp="mean_sea_level_pressure", u10="10m_u_component_of_wind", v10="10m_v_component_of_wind",
-            u="u_component_of_wind", v="v_component_of_wind", z="geopotential")
+            u="u_component_of_wind", v="v_component_of_wind", z="geopotential",
+            # genesis-environment pathway: 600 hPa humidity/temperature (RH is derived) and SST.
+            # ARCO full_37 carries specific_humidity + temperature on levels; relative_humidity is NOT
+            # assumed present, so RH600 is computed in airwie.genesis_environment from q,t,p.
+            q="specific_humidity", t="temperature", sst="sea_surface_temperature")
 PAD_DEG = 8.0               # extra latitude read beyond lat_band so ring tests are not truncated
 
 
@@ -132,6 +136,31 @@ def read_steering_window_times(ds, lat0, lon0, times, radius_deg=7.0):
     out = {}
     for name, var, level in [("u850", "u", 850), ("v850", "v", 850), ("u200", "u", 200), ("v200", "v", 200)]:
         out[name] = np.asarray(sub[VARS[var]].isel(level=_level_idx(ds, level)).values, np.float32)
+    wlon = lo[0] + g.dlon * xs_cont
+    lon0_branch = lo[0] + ((lon0 - lo[0]) % 360.0)
+    lon0_branch += 360.0 * np.round((wlon.mean() - lon0_branch) / 360.0)
+    return out, WindowGrid(la[ys], wlon), float(lon0_branch)
+
+
+def read_genesis_window_times(ds, lat0, lon0, times, radius_deg=9.0):
+    """Genesis-environment fields over MANY times at one location (one batched read): u/v at 850 & 200,
+    specific humidity q and temperature t at 600 hPa, and SST. Returns (dict of (ntime, ny, nx) arrays with
+    keys u850,v850,u200,v200,q600,t600,sst; WindowGrid; lon0 on the window branch). radius_deg defaults to
+    9 deg so the 200-800 km environmental annulus is fully covered. SST is absent over land (NaN)."""
+    la, lo = ds["latitude"].values, ds["longitude"].values
+    g = Grid(la, lo)
+    ry = int(np.ceil(radius_deg / abs(g.dlat)))
+    rx = int(np.ceil(radius_deg / (g.dlon * max(np.cos(np.radians(lat0)), 0.2))))
+    iy0, ix0 = int(g.iy(lat0)), int(g.ix(lon0))
+    ys = np.arange(max(iy0 - ry, 0), min(iy0 + ry, g.nlat - 1) + 1)
+    xs_cont = np.arange(ix0 - rx, ix0 + rx + 1)
+    sub = ds.isel(latitude=ys, longitude=xs_cont % g.nlon).sel(time=list(times), method="nearest")
+    out = {}
+    for name, var, level in [("u850", "u", 850), ("v850", "v", 850), ("u200", "u", 200), ("v200", "v", 200),
+                             ("q600", "q", 600), ("t600", "t", 600)]:
+        out[name] = np.asarray(sub[VARS[var]].isel(level=_level_idx(ds, level)).values, np.float32)
+    out["sst"] = (np.asarray(sub[VARS["sst"]].values, np.float32) if VARS["sst"] in sub.variables
+                  else np.full(out["u850"].shape, np.nan, np.float32))
     wlon = lo[0] + g.dlon * xs_cont
     lon0_branch = lo[0] + ((lon0 - lo[0]) % 360.0)
     lon0_branch += 360.0 * np.round((wlon.mean() - lon0_branch) / 360.0)
